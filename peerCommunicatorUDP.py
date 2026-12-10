@@ -16,7 +16,6 @@ protocolCondition = threading.Condition()
 readyPeers = set()
 readyAcks = set()
 acknowledgedBySequence = {}
-outgoingComplete = threading.Event()
 startRequests = Queue()
 
 # UDP socket for both sending and receiving messages and acknowledgements.
@@ -52,9 +51,10 @@ def getListOfPeers():
     return peers
 
 class MsgHandler(threading.Thread):
-  def __init__(self, sock):
+  def __init__(self, sock, nMsgs):
     threading.Thread.__init__(self)
     self.sock = sock
+    self.nMsgs = nMsgs
 
   def run(self):
     print('Handler is ready. Waiting for the handshakes...')
@@ -68,7 +68,7 @@ class MsgHandler(threading.Thread):
     reorderBuffer = {peerId: {} for peerId in range(N)}
     finishedPeers = set()
 
-    while len(finishedPeers) < N or not outgoingComplete.is_set():
+    while len(finishedPeers) < N:
       try:
         msgPack, addr = self.sock.recvfrom(2048)
       except timeout:
@@ -94,7 +94,7 @@ class MsgHandler(threading.Thread):
             if msg[3] in acknowledgedBySequence:
               acknowledgedBySequence[msg[3]].add(msg[1])
               protocolCondition.notify_all()
-      elif msg[0] in ('DATA', 'END'):
+      elif msg[0] == 'DATA':
         senderId, sequence = msg[1], msg[2]
         self.sock.sendto(pickle.dumps(('ACK', myself, senderId, sequence)), addr)
 
@@ -127,9 +127,9 @@ class MsgHandler(threading.Thread):
               )
             )
             logList.append(delivered)
-          else:
-            finishedPeers.add(senderId)
           expectedSequence[senderId] += 1
+          if expectedSequence[senderId] == self.nMsgs:
+            finishedPeers.add(senderId)
 
     # Write log file
     with open('logfile'+str(myself)+'.log', 'w') as logFile:
@@ -200,9 +200,8 @@ def main():
       readyPeers.clear()
       readyAcks.clear()
       acknowledgedBySequence.clear()
-    outgoingComplete.clear()
     recvSocket.settimeout(RETRANSMIT_INTERVAL)
-    msgHandler = MsgHandler(recvSocket)
+    msgHandler = MsgHandler(recvSocket, nMsgs)
     msgHandler.start()
     print('Handler started')
 
@@ -240,9 +239,6 @@ def main():
         )
       )
 
-    # The end marker is sequenced and acknowledged like a regular message.
-    sendReliably(('END', myself, nMsgs), nMsgs, peerAddresses)
-    outgoingComplete.set()
 
 
 if __name__ == '__main__':
