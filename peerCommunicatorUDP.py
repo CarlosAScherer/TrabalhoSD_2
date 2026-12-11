@@ -16,6 +16,7 @@ protocolCondition = threading.Condition()
 readyPeers = set()
 readyAcks = set()
 acknowledgedBySequence = {}
+outgoingComplete = threading.Event()
 startRequests = Queue()
 
 # UDP socket for both sending and receiving messages and acknowledgements.
@@ -68,7 +69,7 @@ class MsgHandler(threading.Thread):
     reorderBuffer = {peerId: {} for peerId in range(N)}
     finishedPeers = set()
 
-    while len(finishedPeers) < N:
+    while len(finishedPeers) < N or not outgoingComplete.is_set():
       try:
         msgPack, addr = self.sock.recvfrom(2048)
       except timeout:
@@ -200,6 +201,7 @@ def main():
       readyPeers.clear()
       readyAcks.clear()
       acknowledgedBySequence.clear()
+    outgoingComplete.clear()
     recvSocket.settimeout(RETRANSMIT_INTERVAL)
     msgHandler = MsgHandler(recvSocket, nMsgs)
     msgHandler.start()
@@ -239,6 +241,7 @@ def main():
         )
       )
 
+    outgoingComplete.set()
 
 
 if __name__ == '__main__':
